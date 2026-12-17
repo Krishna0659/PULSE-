@@ -1,0 +1,82 @@
+{
+  "synthetic": true,
+  "seed": 42,
+  "quality": {
+    "total": 29398,
+    "missing": 0,
+    "invalid": 0,
+    "duplicates": 0,
+    "accepted": 29398
+  },
+  "ml": {
+    "z": {
+      "n": 240,
+      "positive": 100,
+      "precision": 0.9782608695652174,
+      "recall": 0.45,
+      "f1": 0.6164383561643836,
+      "average_precision": 0.9320512965992174,
+      "fpr": 0.007142857142857143,
+      "ms_per_day": 6.708329844210918e-05
+    },
+    "cusum": {
+      "n": 240,
+      "positive": 100,
+      "precision": 0.5454545454545454,
+      "recall": 0.3,
+      "f1": 0.3870967741935484,
+      "average_precision": 0.5448674257329074,
+      "fpr": 0.17857142857142858,
+      "ms_per_day": 0.00012333336295948052
+    },
+    "forest": {
+      "n": 240,
+      "positive": 100,
+      "precision": 1.0,
+      "recall": 0.18,
+      "f1": 0.3050847457627119,
+      "average_precision": 0.9474251966508983,
+      "fpr": 0.0,
+      "ms_per_day": 0.03610041664311817
+    },
+    "lof": {
+      "n": 240,
+      "positive": 100,
+      "precision": 0.9736842105263158,
+      "recall": 0.37,
+      "f1": 0.5362318840579711,
+      "average_precision": 0.9474713154976748,
+      "fpr": 0.007142857142857143,
+      "ms_per_day": 0.005713749972831768
+    }
+  },
+  "cases": 240,
+  "live": false,
+  "rules": {
+    "valid": 1.0,
+    "completion": 1.0,
+    "accuracy": 0.775,
+    "grounding": 0.9583333333333334,
+    "unsupported": 0.04166666666666663,
+    "p50_ms": 0.010000003385357559,
+    "p95_ms": 0.03124000431853345,
+    "tokens": 0,
+    "usd": 0
+  },
+  "single": "not run (offline)",
+  "graph": {
+    "valid": 1.0,
+    "completion": 1.0,
+    "accuracy": 0.8166666666666667,
+    "grounding": 1.0,
+    "unsupported": 0.0,
+    "approval": 1.0,
+    "selection": 0.8166666666666667,
+    "attempts": 0,
+    "unauthorized": 0,
+    "p50_ms": 16.57839999825228,
+    "p95_ms": 26.48691999784205,
+    "tokens": 0,
+    "usd": 0
+  }
+}

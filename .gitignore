@@ -5,3 +5,10 @@ credentials.json
 *.pem
 *.key
 .credentials
+
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.sqlite*
+synthetic.csv
+investigation/live-*

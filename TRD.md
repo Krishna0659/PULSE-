@@ -6,7 +6,7 @@
 ---
 
 ## 1. Executive Summary
-PULSE is an AI-powered merchant health monitoring platform. It ingests transaction data to compute statistical and machine-learning features, identifies anomalies (e.g., fraud rings, distress, breakouts), and utilizes an LLM (Anthropic Claude) to generate human-readable explanations and recommended actions for merchants.
+PULSE is an AI-powered merchant health monitoring platform. It ingests transaction data to compute statistical and machine-learning features, identifies anomalies (e.g., fraud rings, distress, breakouts), and utilizes an LLM (Google Gemini) to generate human-readable explanations and recommended actions for merchants.
 
 ---
 
@@ -20,7 +20,7 @@ The system follows an asynchronous, event-driven microservices architecture. The
 3. **Ingestion Service (`ingestion-svc`)**: Manages CSV uploads and live transaction simulations (Monte Carlo), piping data into the pipeline.
 4. **Feature Service (`feature-svc`)**: Responsible for feature engineering. It computes rolling metrics (velocity, ticket size, repeat rate, refund rate) required by the ML models.
 5. **Anomaly Service (`anomaly-svc`)**: The machine learning layer. It applies statistical anomaly detection (Z-scores, CUSUM) and ML models (Isolation Forest) to classify the health of the trading day.
-6. **Explain Service (`explain-svc`)**: Integrates with the Anthropic API (Claude) to convert raw ML features and classifications into a plain-English, auditable explanation and action plan.
+6. **Explain Service (`explain-svc`)**: Integrates with the Gemini API to convert raw ML features and classifications into a plain-English, auditable explanation and action plan.
 
 ---
 
@@ -41,7 +41,7 @@ The system follows an asynchronous, event-driven microservices architecture. The
 - **Server**: Uvicorn (ASGI web server implementation)
 - **Data Validation**: Pydantic
 - **Machine Learning**: Scikit-Learn (Isolation Forest), Pandas, NumPy
-- **LLM Integration**: Anthropic Python SDK (Claude API)
+- **LLM Integration**: google-genai (Gemini API)
 - **Authentication**: PyJWT, Passlib (Bcrypt hashing)
 
 ### 3.3 Databases & Infrastructure
@@ -69,7 +69,7 @@ The system follows an asynchronous, event-driven microservices architecture. The
 - **REQ-7**: An Isolation Forest model must classify incoming transaction blocks into one of 5 severity states.
 
 ### 4.4 AI Explanations
-- **REQ-8**: The Explain Service must pass the ML classification and trailing metrics to Claude.
+- **REQ-8**: The Explain Service must pass the ML classification and trailing metrics to Gemini.
 - **REQ-9**: The LLM output must be constrained to a short, plain-English paragraph and exactly one bounded recommended action. (The system must *never* automate money movement).
 
 ---
@@ -91,4 +91,4 @@ The system follows an asynchronous, event-driven microservices architecture. The
 
 - **Local Development**: Orchestrated entirely via `docker-compose.yml`, spinning up all 5 Python services, the React frontend, PostgreSQL, and Redis simultaneously.
 - **Version Control**: Git / GitHub.
-- **Environment Variables**: Managed via local `.env` files (e.g., `POSTGRES_USER`, `REDIS_URL`, `ANTHROPIC_API_KEY`).
+- **Environment Variables**: Managed via local `.env` files (e.g., `POSTGRES_USER`, `REDIS_URL`, `GEMINI_API_KEY`).

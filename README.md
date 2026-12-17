@@ -91,7 +91,7 @@ If you have Python and Node.js installed on Windows, you can start everything wi
    cd PULSE-
    ```
 2. **Set up environment variables:**
-   Copy `backend/.env.example` to `backend/.env` and fill in your Anthropic API Key, Twilio Verify SID, and Redis URL.
+   Copy `backend/.env.example` to `backend/.env` and fill in your Gemini API Key, Brevo SMTP credentials, and Redis URL.
 3. **Run the startup script:**
    Double-click `start_all.bat` in the root folder, or run it from the command prompt:
    ```cmd
@@ -123,7 +123,7 @@ The easiest way to run the entire Pulse stack in isolated containers.
    cd backend
    cp .env.example .env
    ```
-   > **Note:** Make sure to open the `.env` file and add your `ANTHROPIC_API_KEY` to enable the Explain Service!
+   > **Note:** Make sure to open the `.env` file and add your `GEMINI_API_KEY` to enable the Explain Service!
 
 3. **Start the stack using Docker Compose:**
    Navigate back to the project root and spin up the containers:
@@ -153,6 +153,6 @@ The easiest way to run the entire Pulse stack in isolated containers.
   - `/ingestion-svc` - CSV Parsing & Transaction Simulation
   - `/feature-svc` - Feature engineering & metric computation
   - `/anomaly-svc` - ML Classification (IsolationForest, CUSUM)
-  - `/explain-svc` - LLM-powered explanations (Anthropic Claude)
+  - `/explain-svc` - LLM-powered explanations (Google Gemini)
   - `/gateway-svc` - Unified API Gateway routing requests
 - `docker-compose.yml` - Container orchestration for local development

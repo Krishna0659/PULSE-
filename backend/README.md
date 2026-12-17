@@ -39,4 +39,4 @@ All endpoints should be accessed through `gateway-svc` on Port 8000. Do not conn
 - **ingestion-svc** (8002): Ingests CSVs and runs Monte-Carlo simulation pipelines.
 - **feature-svc** (8003): Computes rolling window features (CUSUM, z-scores) continuously.
 - **anomaly-svc** (8004): Stratified anomaly detection (Statistical, ML Isolation Forest, and Rule-based routing).
-- **explain-svc** (8005): Automates incident analysis using the Anthropic API.
+- **explain-svc** (8005): Automates incident analysis using the Gemini API.

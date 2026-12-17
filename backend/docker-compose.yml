@@ -103,7 +103,7 @@ services:
     environment:
       - DATABASE_URL=postgresql://pulse:pulse@db:5432/pulse
       - JWT_SECRET=${JWT_SECRET}
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
     depends_on:
       db:
         condition: service_healthy

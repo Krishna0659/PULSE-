@@ -1,4 +1,4 @@
-﻿# Product
+# Product
 
 <!-- impeccable:product-schema 1 -->
 
@@ -31,7 +31,7 @@ Pulse watches the *shape* of trading behaviour — velocity, ticket size, repeat
 - Auth: phone-number + password + SMS OTP 2FA; JWT sessions; logout with Redis revocation.
 - Data ingestion: CSV upload (max 50 MB) or Monte Carlo simulation (5 personas: healthy, declining, viral_growth, fraud_ring, seasonal).
 - Detection: statistical z-scores + CUSUM + IsolationForest ML + rule-based classifier → single 0–1 severity score + classification label.
-- Explanation: Anthropic Claude generates a short auditable paragraph citing the specific features that drove the verdict.
+- Explanation: Google Gemini generates a short auditable paragraph citing the specific features that drove the verdict.
 - Recommendations: one of four bounded actions (no automatic money movement).
 - Full audit log per merchant, alert, anomaly score, and transaction.
 - Public registration restricted to the 'merchant' role; analyst/admin accounts require admin creation.

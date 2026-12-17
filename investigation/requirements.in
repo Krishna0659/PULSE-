@@ -1,0 +1,11 @@
+pandas
+numpy
+scikit-learn
+langgraph
+langgraph-checkpoint-sqlite
+fastapi
+uvicorn
+httpx
+opentelemetry-sdk
+pytest
+psycopg[binary]

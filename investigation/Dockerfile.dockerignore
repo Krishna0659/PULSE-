@@ -1,0 +1,4 @@
+**
+!investigation/
+!investigation/*.py
+!investigation/requirements.txt

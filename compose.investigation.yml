@@ -1,0 +1,18 @@
+services:
+  investigation:
+    build:
+      context: .
+      dockerfile: investigation/Dockerfile
+    ports: ["127.0.0.1:8010:8010"]
+    environment:
+      MERCHANT_ID: ${MERCHANT_ID:?set merchant UUID}
+      OPERATOR_KEY: ${OPERATOR_KEY:?set operator secret}
+      REVIEWER_KEY: ${REVIEWER_KEY:?set reviewer secret}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      USD_PER_MILLION: ${USD_PER_MILLION:-}
+      PULSE_READ_DSN: ${PULSE_READ_DSN:-}
+      PULSE_POLL_SECONDS: ${PULSE_POLL_SECONDS:-0}
+    volumes: ["investigations:/state"]
+    restart: unless-stopped
+volumes:
+  investigations: {}

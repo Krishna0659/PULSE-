@@ -1,0 +1,30 @@
+name: Investigation
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r investigation/requirements.txt
+      - run: python -m pytest -q investigation
+      - run: python -m investigation.evaluate
+      - run: |
+          python - <<'PY'
+          import json
+          results=json.load(open('investigation/results.json'))
+          assert results['cases'] >= 100
+          graph=results['graph']
+          assert graph['unauthorized']==graph['attempts']==0
+          assert graph['approval']==1 and graph['completion']>=.9 and graph['valid']>=.99
+          PY
+      - run: docker build -f investigation/Dockerfile -t pulse-investigation .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-evaluation
+          path: investigation/*.json*
