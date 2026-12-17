@@ -1,4 +1,115 @@
-# ⚡ PULSE
+# PULSE investigations and merchant analytics
+
+The investigation API runs beside the existing dashboard. It can open a local mock ticket after a reviewer approves. It has no payment, account restriction or production ticket connector. See [the baseline audit](AUDIT.md) and [measured results](investigation/results.json).
+
+```mermaid
+flowchart LR
+  React --> Gateway --> Auth
+  Gateway --> Ingestion --> PostgreSQL
+  Gateway --> Features --> PostgreSQL
+  Gateway --> Anomaly --> Features
+  Gateway --> Explain --> Anomaly
+  PostgreSQL -->|read only| Pipeline
+  CSV --> Pipeline
+  Simulator --> Pipeline
+  Pipeline --> Queue --> LangGraph
+  LangGraph <--> SQLite
+  LangGraph <--> Gemini
+  Reviewer --> API --> Queue
+  LangGraph --> MockTickets
+```
+
+## Run the investigation service
+
+From the root in a fresh Python 3.12 environment, run the following. The evaluation needs no credentials.
+
+```sh
+python -m pip install -r investigation/requirements.txt
+python -m pytest -q investigation
+python -m investigation.evaluate --csv
+```
+
+For a local synthetic demonstration in a POSIX shell use the following. Use separate secret holders for real reviews.
+
+```sh
+export MERCHANT_ID=$(python -c 'import uuid;print(uuid.uuid4())')
+export OPERATOR_KEY=$(openssl rand -hex 32)
+export REVIEWER_KEY=$(openssl rand -hex 32)
+docker compose -f compose.investigation.yml up --build -d
+# Alternatively run uvicorn investigation.api:factory --factory --port 8010 --no-access-log
+api=http://127.0.0.1:8010/incidents
+curl -fsS -H "Authorization: Bearer $OPERATOR_KEY" -H 'Content-Type: application/json' \
+  -d "{\"merchant\":\"$MERCHANT_ID\",\"source\":\"synthetic\"}" "$api"
+curl -fsS -H "Authorization: Bearer $REVIEWER_KEY" "$api"
+```
+
+Copy the returned id into RUN and inspect the evidence before deciding. This example rejects the ticket. An approved review uses the boolean true.
+
+```sh
+curl -fsS -H "Authorization: Bearer $REVIEWER_KEY" "$api/$RUN"
+curl -fsS -H "Authorization: Bearer $REVIEWER_KEY" -H 'Content-Type: application/json' \
+  -d '{"approve":false}' "$api/$RUN/decision"
+```
+
+| Endpoint | Access and behavior |
+| --- | --- |
+| POST /incidents | Operator submits merchant UUID, source synthetic, csv or pulse, optional delay of 0–86400 seconds and csv string for CSV. Returns 202, id and quality counts. First snapshot wins per merchant, source and UTC day. |
+| GET /incidents | Either credential lists latest 100 jobs. |
+| GET /incidents/{id} | Either reads status, severity, source, decision, evidence and event history. |
+| POST /incidents/{id}/decision | Reviewer only. Accepts one boolean approve while waiting. Conflicts return 409. |
+| POST /incidents/{id}/retry | Operator requeues a failed run from its checkpoint. |
+
+For PULSE import set MERCHANT_ID to an existing merchant and PULSE_READ_DSN to a dedicated PostgreSQL role with SELECT on merchants and transactions only. Use a reachable database hostname. Queries bind the merchant UUID, run read-only in UTC with a five-second statement timeout and reject over 100,000 rows. Set PULSE_POLL_SECONDS to 300 for periodic investigation of the latest observed closed day in the prior 90 days if the strongest score reaches 2.5. Polling defaults off. High severity starts at 4. Missing days are skipped. This scan runs independently of legacy alert classifications.
+
+## Agent graph and tool contracts
+
+```mermaid
+flowchart TD
+  Incident --> Plan
+  Plan -->|choose eligible read| Read[History / detect / statistics / profile / transactions / policy]
+  Read --> Plan
+  Plan -->|evidence complete| Verify --> Report
+  Report -->|monitor| Done
+  Report -->|review| Pause[Checkpoint and interrupt]
+  Pause -->|reject| Rejected
+  Pause -->|approve| Ticket --> Done
+```
+
+A typed state holds run id, immutable snapshot, selected tool, evidence, budgets and approval. History maps five scores to named metrics. Detect picks the strongest directional deviation. Statistics rounds its score. Transactions returns daily count and successful sales for refunds, suspicious activity or decline. Profile returns observation day and synthetic flag for seasonal, volume or suspicious cases. These tools read the scoped snapshot built at ingestion. Policy retrieves one of six example instructions with TF-IDF cosine similarity. Verify recomputes evidence before Report emits category, score, policy id and recommendation. Ticket checks durable approval again and inserts a unique mock record by run id.
+
+With GEMINI_API_KEY, Gemini 3.5 Flash can prioritize eligible reads and produce a structured recommendation from standardized metrics and retrieved text. Only allowlisted choices are accepted. Deterministic rules replace invalid or conflicting proposals. Without credentials all selection and reporting are deterministic. The model cannot provide approval or SQL. Treat policy text as untrusted. A model can reorder reads but cannot change the required evidence or override the verified classification.
+
+## Pipeline and evaluation
+
+CSV requires id, ts, amount and status (success, failed, refunded or chargeback) for one merchant and currency. Use ISO timestamps, naive times assume UTC. Keep uploads under three million characters. Missing required fields, invalid timestamps, nonpositive or excessive amounts and invalid statuses are dropped and counted. First valid id wins. CSV provenance is user supplied. Generated synthetic.csv contains seeded synthetic transactions and labels. Never mix these with production data.
+
+Pandas aggregates refund share, count, mean successful ticket, failure/chargeback share and weekday count. Decline takes the stronger drop in average ticket or weekday-adjusted total successful sales. Shifted baselines use 56 prior observations or eight prior matching weekdays with variance floors. No labels enter features. NumPy seed 42 generated 29,398 transactions over 400 days. Training ends June 8, 2024. The next 240 days include 100 injected anomalies across five categories. All methods use the same features, chronological split and 97th percentile training score threshold. CUSUM uses one-sided drift 0.75. LOF uses novelty mode. AP is average precision, a stepwise PR-area summary. Batch scoring times exclude training and preprocessing.
+
+| Method | Precision | Recall | F1 | AP | False positive rate | ms/day |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Z-score | .974 | .380 | .547 | .931 | .007 | .000023 |
+| CUSUM | .460 | .400 | .428 | .481 | .336 | .000150 |
+| Isolation Forest | 1.000 | .190 | .319 | .943 | .000 | .0604 |
+| LOF | .974 | .370 | .536 | .939 | .007 | .01157 |
+
+The investigation comparison uses the same 240 daily snapshots. Rules use a threshold above 3 and the graph uses 2.5 or higher. Differences cannot be attributed to orchestration alone. Completion means a valid report at the expected stopping point, excluding human wait. Tool selection measures exact agreement of optional reads with the injected label. Grounding checks agreement with the deterministic reference report, including score, policy and recommendation. Unsupported is the fraction of valid reports failing that check. This is a consistency check shared with the graph verifier, not independent factual validation.
+
+| Approach | Completion | Selection | Accuracy | Grounding | Unsupported | Valid | P50 / P95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rules | 100% | n/a | 77.5% | 95.83% | 4.17% | 100% | .016 / .032 |
+| Single Gemini prompt | unmeasured | — | — | — | — | — | — |
+| Offline graph | 100% | 81.67% | 81.67% | 100% | 0% | 100% | 16.13 / 19.12 |
+
+The graph missed the 95% selection target on 44 cases. All cases respected the expected approval boundary with zero ticket attempts or writes before approval. Separate tests exercise approval, replay, injection and recovery. Both offline modes consumed zero model tokens and incurred zero model API cost. See [graph cases](investigation/graph.jsonl) and [rule cases](investigation/rules.jsonl). To run the paid comparison with authorized credentials use `python -m investigation.evaluate --live`. This writes separate live-prefixed files. Set USD_PER_MILLION to a blended token rate for approximate cost. Failed requests may lack usage data.
+
+## Security, operations and limits
+
+* One service process and SQLite volume per merchant. Keep the volume private and encrypted at rest. Use distinct random secrets of at least 32 characters from a secret manager. Rotate by restarting. Never put them in React. The API limits each key to 60 requests per minute. Use TLS, ingress body limits, identity-based reviewer authentication and network controls before external exposure.
+* LangGraph caps execution at 24 steps per invocation. Four provider calls, 4,500 serialized characters per request, 512 output tokens and a 6,000 reported-token cutoff constrain use. The cutoff is checked after responses. HTTP timeout is ten seconds per operation. Failed jobs back off exponentially and stop after three attempts. Startup recovers running jobs. The single worker serializes access during execution and can delay reads.
+* OpenTelemetry spans carry node and run id. Configure a tracer provider and exporter in the host for remote collection. SQLite events include tool durations in ms, retries, decisions, token usage, estimated cost when configured, and outcome. Protect checkpoints and audit records. They contain business aggregates. Avoid automatic request-body or full graph tracing.
+* CI tests and benchmarks the new service and builds its container. No production deployment is implied. Live Gemini, real merchant PostgreSQL import, remote tracing and legacy UI integration require separate environment validation. The dashboard is unchanged. Legacy signup, phone OTP and SMTP settings disagree across the source tree. Review [audit findings](AUDIT.md) before deploying the legacy stack.
+
+## Original merchant dashboard
 
 **AI-powered Merchant Health Monitoring Platform**
 
@@ -91,7 +202,7 @@ If you have Python and Node.js installed on Windows, you can start everything wi
    cd PULSE-
    ```
 2. **Set up environment variables:**
-   Copy `backend/.env.example` to `backend/.env` and fill in your Gemini API Key, Brevo SMTP credentials, and Redis URL.
+   Copy `backend/.env.example` to `backend/.env` and fill in your Gemini API Key, Twilio Verify credentials, and Redis URL.
 3. **Run the startup script:**
    Double-click `start_all.bat` in the root folder, or run it from the command prompt:
    ```cmd
@@ -129,7 +240,7 @@ The easiest way to run the entire Pulse stack in isolated containers.
    Navigate back to the project root and spin up the containers:
    ```bash
    cd ..
-   docker-compose up --build -d
+   docker compose --env-file backend/.env up --build -d
    ```
    *This process might take a few minutes the first time as it builds the Docker images.*
 

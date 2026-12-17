@@ -206,3 +206,13 @@ def test_model_cannot_skip_history():
     view = store.view(M, run)
     assert view["status"] == "waiting"
     assert sum(v for k, v, _ in view["audit"] if k == "tokens") == 30
+
+
+def test_revenue_drop_with_constant_ticket_size():
+    rows = [
+        {"id": f"{i}-{n}", "ts": date, "amount": 10, "status": "success"}
+        for i, date in enumerate(pd.date_range("2024-01-01", periods=60))
+        for n in range(10 if i < 59 else 2)
+    ]
+    frame, _ = clean(rows)
+    assert features(frame).iloc[-1]["decline"] > 4

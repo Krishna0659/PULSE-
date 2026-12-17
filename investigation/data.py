@@ -86,6 +86,7 @@ def features(f):
             refund=("refund", "mean"),
             volume=("id", "size"),
             decline=("sales", "mean"),
+            revenue=("sales", "sum"),
             suspicious=("suspicious", "mean"),
         )
     )
@@ -94,18 +95,20 @@ def features(f):
     d["seasonal"] = d.volume
     h = d.shift().rolling(56, min_periods=28)
     mean, std = h.mean(), h.std()
-    w = d.volume.groupby(d.index.day_of_week)
-    for dest, method in [(mean, "mean"), (std, "std")]:
-        dest["seasonal"] = w.transform(
-            lambda x, method=method: getattr(
-                x.shift().rolling(8, min_periods=4), method
-            )()
-        )
+    for field in ["seasonal", "revenue"]:
+        w = d[field].groupby(d.index.day_of_week)
+        for dest, method in [(mean, "mean"), (std, "std")]:
+            dest[field] = w.transform(
+                lambda x, method=method: getattr(
+                    x.shift().rolling(8, min_periods=4), method
+                )()
+            )
     z = (d - mean) / std.clip(
-        lower=pd.Series([0.01, 1, 1, 0.01, 3], index=FIELDS), axis=1
+        lower=pd.Series([0.01, 1, 1, 0.01, 3, 1], index=FIELDS + ["revenue"]), axis=1
     )
     z[["decline", "seasonal"]] *= -1
-    return z.dropna()
+    z["decline"] = np.maximum(z.decline, -z.revenue)
+    return z[FIELDS].dropna()
 
 
 def benchmark(f):
