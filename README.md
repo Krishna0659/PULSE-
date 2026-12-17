@@ -1,286 +1,292 @@
-# PULSE investigations and merchant analytics
+# PULSE
 
-The investigation API runs beside the existing dashboard. It can open a local mock ticket after a reviewer approves. It has no payment, account restriction or production ticket connector. See [the baseline audit](AUDIT.md) and [measured results](investigation/results.json).
+**Merchant analytics and incident investigation**
 
-```mermaid
-flowchart LR
-  React --> Gateway --> Auth
-  Gateway --> Ingestion --> PostgreSQL
-  Gateway --> Features --> PostgreSQL
-  Gateway --> Anomaly --> Features
-  Gateway --> Explain --> Anomaly
-  PostgreSQL -->|read only| Pipeline
-  CSV --> Pipeline
-  Simulator --> Pipeline
-  Pipeline --> Queue --> LangGraph
-  LangGraph <--> SQLite
-  LangGraph <--> Gemini
-  Reviewer --> API --> Queue
-  LangGraph --> MockTickets
-```
+[![Investigation CI](https://github.com/Krishna0659/PULSE-/actions/workflows/investigation.yml/badge.svg?branch=main)](https://github.com/Krishna0659/PULSE-/actions/workflows/investigation.yml)
+[Quick start](#quick-start) · [Architecture](#architecture) · [Investigation workflow](#investigation-workflow) · [Benchmarks](#benchmarks) · [API](#investigation-api) · [Operations](#operations)
 
-## Run the investigation service
+PULSE helps merchants investigate changes in transaction volume, revenue, refunds and payment failures. The React dashboard displays merchant metrics, classifications and alerts. A separate FastAPI service runs a checkpointed LangGraph investigation, records the evidence behind each recommendation and pauses for a reviewer before creating a sandbox ticket.
 
-From the root in a fresh Python 3.12 environment, run the following. The evaluation needs no credentials.
+**Example.** A Saturday with 60 transactions may look typical against a weekday average but unusually quiet for a Saturday. PULSE compares the count with earlier Saturdays, checks the merchant profile, retrieves the seasonal policy and records the supporting scores. The reviewer can reject the recommendation or approve one local mock ticket.
+
+> **Scope** · The dashboard and investigation API run separately. PULSE has no action that moves money, restricts accounts or opens a production ticket. The published investigation results use synthetic data and offline execution.
+
+| Verified result | Evidence |
+| --- | --- |
+| **94.58%** correct tool selection, up from **81.67%** | [227 of 240 cases on seed 42](investigation/graph.jsonl) |
+| **94.17%** correct tool selection on a second seed | [226 of 240 cases on seed 2027](investigation/seed-2027-graph.jsonl) |
+| **0** ticket attempts before approval across 480 cases | [First run](investigation/results.json) · [Second run](investigation/seed-2027-results.json) |
+| **19** tests passed, image built and authenticated endpoint exercised | [Verified CI run](https://github.com/Krishna0659/PULSE-/actions/runs/50116718005) |
+
+## Quick start
+
+Use Python 3.12 from the repository root. The tests and offline benchmarks require no API keys, database server or cloud account.
 
 ```sh
+git clone https://github.com/Krishna0659/PULSE-.git
+cd PULSE-
+python -m venv .venv
+source .venv/bin/activate
 python -m pip install -r investigation/requirements.txt
 python -m pytest -q investigation
 python -m investigation.evaluate --csv
+python -m investigation.evaluate --seed 2027
 ```
 
-For a local synthetic demonstration in a POSIX shell use the following. Use separate secret holders for real reviews.
+On Windows PowerShell, activate the environment with `.\.venv\Scripts\Activate.ps1`. The evaluator writes `synthetic.csv` when requested and regenerates the corresponding summaries and per-case logs in [investigation/](investigation/). Timing values vary by machine.
+
+### Run a sandbox investigation
+
+The following POSIX shell example uses Docker Compose, OpenSSL and Python. It creates temporary credentials for a local demonstration. Keep operator and reviewer credentials with separate people outside the demo.
 
 ```sh
-export MERCHANT_ID=$(python -c 'import uuid;print(uuid.uuid4())')
+export MERCHANT_ID=$(python -c 'import uuid; print(uuid.uuid4())')
 export OPERATOR_KEY=$(openssl rand -hex 32)
 export REVIEWER_KEY=$(openssl rand -hex 32)
+export GEMINI_API_KEY=''
+export PULSE_POLL_SECONDS=0
 docker compose -f compose.investigation.yml up --build -d
-# Alternatively run uvicorn investigation.api:factory --factory --port 8010 --no-access-log
-api=http://127.0.0.1:8010/incidents
-curl -fsS -H "Authorization: Bearer $OPERATOR_KEY" -H 'Content-Type: application/json' \
-  -d "{\"merchant\":\"$MERCHANT_ID\",\"source\":\"synthetic\"}" "$api"
-curl -fsS -H "Authorization: Bearer $REVIEWER_KEY" "$api"
 ```
 
-Copy the returned id into RUN and inspect the evidence before deciding. This example rejects the ticket. An approved review uses the boolean true.
+Once the service is ready, open [the local OpenAPI documentation](http://127.0.0.1:8010/docs) or submit a synthetic incident.
 
 ```sh
-curl -fsS -H "Authorization: Bearer $REVIEWER_KEY" "$api/$RUN"
-curl -fsS -H "Authorization: Bearer $REVIEWER_KEY" -H 'Content-Type: application/json' \
-  -d '{"approve":false}' "$api/$RUN/decision"
+api=http://127.0.0.1:8010/incidents
+RUN=$(curl -fsS "$api" -H "Authorization: Bearer $OPERATOR_KEY" \
+  -H 'Content-Type: application/json' \
+  -d "{\"merchant\":\"$MERCHANT_ID\",\"source\":\"synthetic\"}" \
+  | python -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+
+curl -fsS "$api/$RUN" -H "Authorization: Bearer $REVIEWER_KEY" | python -m json.tool
 ```
 
-| Endpoint | Access and behavior |
+Repeat the GET until the investigation reaches `waiting` or `complete`. Inspect `evidence.report`, the supporting observations and `audit`. Only a waiting incident accepts a decision. This example rejects the proposal. Setting `approve` to `true` authorizes a sandbox ticket.
+
+```sh
+curl -fsS "$api/$RUN/decision" -H "Authorization: Bearer $REVIEWER_KEY" \
+  -H 'Content-Type: application/json' -d '{"approve":false}'
+```
+
+Use `docker compose -f compose.investigation.yml down` to stop the service. The named volume retains cases, so rerunning the same synthetic day returns the original incident.
+
+## Architecture
+
+The dashboard uses the existing gateway and six FastAPI services. The investigation API has its own authentication, queue and persistence. Its optional PostgreSQL reader imports transactions for one configured merchant without changing dashboard data.
+
+```mermaid
+flowchart TB
+    subgraph dashboard[Merchant analytics]
+        UI[React dashboard] --> GW[API gateway · 8000]
+        GW --> Auth[Authentication]
+        GW --> Ingest[CSV and simulation]
+        GW --> Features[Daily features]
+        GW --> Detect[Anomaly detection]
+        GW --> Explain[Alert explanations]
+        Auth -.-> Redis[(Redis)]
+        Auth --> PG[(PostgreSQL)]
+        Ingest --> PG
+        Features --> PG
+        Detect --> PG
+        Explain --> PG
+    end
+    subgraph investigation[Investigation service · 8010]
+        Input[CSV or synthetic stream] --> Data[Validation and scoring]
+        API[Operator API] --> Data
+        Data --> Jobs[Scheduled jobs]
+        Jobs --> Agent[LangGraph worker]
+        Agent <--> State[(SQLite checkpoints and audit)]
+        Review[Reviewer API] --> State
+        State --> Jobs
+        Agent -->|Approved only| Ticket[Local mock ticket]
+    end
+    PG -->|Read-only import| Data
+    Explain -.-> Gemini[Google Gemini]
+    Agent -.->|Optional| Gemini
+```
+
+| Component | Responsibility |
 | --- | --- |
-| POST /incidents | Operator submits merchant UUID, source synthetic, csv or pulse, optional delay of 0–86400 seconds and csv string for CSV. Returns 202, id and quality counts. First snapshot wins per merchant, source and UTC day. |
-| GET /incidents | Either credential lists latest 100 jobs. |
-| GET /incidents/{id} | Either reads status, severity, source, decision, evidence and event history. |
-| POST /incidents/{id}/decision | Reviewer only. Accepts one boolean approve while waiting. Conflicts return 409. |
-| POST /incidents/{id}/retry | Operator requeues a failed run from its checkpoint. |
+| [Frontend](frontend/src/) | React, Tailwind CSS, Framer Motion and Recharts for merchant onboarding, transaction charts and alert review |
+| [Gateway](backend/gateway-svc/) · [Auth](backend/auth-svc/) | HTTP routing, JWT sessions, OTP verification and rate limiting |
+| [Ingestion](backend/ingestion-svc/) · [Features](backend/feature-svc/) | Transaction uploads, simulated streams and daily merchant aggregates |
+| [Anomaly](backend/anomaly-svc/) · [Explain](backend/explain-svc/) | Existing business classifications, seasonal exceptions, Gemini explanations and rule fallback |
+| [Investigation API](investigation/api.py) · [Agent](investigation/agent.py) | Scoped data access, scheduled jobs, dynamic tool selection, evidence checks and approval |
+| [Pipeline](investigation/data.py) · [Evaluator](investigation/evaluate.py) | Synthetic labels, causal features, detector comparison and investigation trajectories |
 
-For PULSE import set MERCHANT_ID to an existing merchant and PULSE_READ_DSN to a dedicated PostgreSQL role with SELECT on merchants and transactions only. Use a reachable database hostname. Queries bind the merchant UUID, run read-only in UTC with a five-second statement timeout and reject over 100,000 rows. Set PULSE_POLL_SECONDS to 300 for periodic investigation of the latest observed closed day in the prior 90 days if the strongest score reaches 2.5. Polling defaults off. High severity starts at 4. Missing days are skipped. This scan runs independently of legacy alert classifications.
+## Investigation workflow
 
-## Agent graph and tool contracts
+Each run carries its ID, a daily snapshot, collected evidence, selected tool, approval state and model usage counters. The planner revisits the available tools after each observation. The graph can run entirely offline.
 
 ```mermaid
 flowchart TD
-  Incident --> Plan
-  Plan -->|choose eligible read| Read[History / detect / statistics / profile / transactions / policy]
-  Read --> Plan
-  Plan -->|evidence complete| Verify --> Report
-  Report -->|monitor| Done
-  Report -->|review| Pause[Checkpoint and interrupt]
-  Pause -->|reject| Rejected
-  Pause -->|approve| Ticket --> Done
+    Start([Incident queued]) --> Plan{Select next step}
+    Plan -->|Missing evidence| Read[Run one eligible read tool]
+    Read --> Plan
+    Plan -->|Evidence complete| Verify[Verify observations and policy ID]
+    Verify -->|Consistent| Report[Validate structured report]
+    Verify -->|Inconsistent| Retry{Attempts left?}
+    Retry -->|Yes| Resume[Resume from checkpoint]
+    Resume --> Plan
+    Retry -->|No| Failed([Failed])
+    Report -->|Monitor| Done([Complete])
+    Report -->|Review| Wait[Save checkpoint and pause]
+    Wait --> Human{Reviewer decision}
+    Human -->|Reject| Rejected([Rejected])
+    Human -->|Approve| Gate[Recheck stored approval]
+    Gate --> Ticket[Insert one mock ticket per run]
+    Ticket --> Done
 ```
 
-A typed state holds run id, immutable snapshot, selected tool, evidence, budgets and approval. History maps five scores to named metrics. Detect picks the strongest directional deviation. Statistics rounds its score. Transactions returns daily count and successful sales for refunds, suspicious activity or decline. Profile returns observation day and synthetic flag for seasonal, volume or suspicious cases. These tools read the scoped snapshot built at ingestion. Policy retrieves one of six example instructions with TF-IDF cosine similarity. Verify recomputes evidence before Report emits category, score, policy id and recommendation. Ticket checks durable approval again and inserts a unique mock record by run id.
+| Tool | Inputs and outputs |
+| --- | --- |
+| `history` → `detect` | Map five directional scores to metrics and identify the strongest deviation at or above 2.5. Lower scores produce `normal`. |
+| `statistics` | Round the strongest score to three decimal places for the report. |
+| `transactions` | Read transaction count and successful sales from the scoped snapshot for refund, decline or suspicious cases. |
+| `profile` | Read observation date and synthetic provenance for seasonal, volume or suspicious cases. |
+| `policy` | Rank six local example policies using TF-IDF cosine similarity. Return the best matching text and identifier. |
+| `verify` → `report` | Recompute expected evidence and validate category, score, policy ID and `monitor` or `review` recommendation with Pydantic. |
+| `ticket` | Require a stored approval and a running job. Insert a unique SQLite record keyed by run ID and return `MOCK-<run-id>`. |
 
-With GEMINI_API_KEY, Gemini 3.5 Flash can prioritize eligible reads and produce a structured recommendation from standardized metrics and retrieved text. Only allowlisted choices are accepted. Deterministic rules replace invalid or conflicting proposals. Without credentials all selection and reporting are deterministic. The model cannot provide approval or SQL. Treat policy text as untrusted. A model can reorder reads but cannot change the required evidence or override the verified classification.
+**Optional Gemini integration.** With `GEMINI_API_KEY`, Gemini 3.5 Flash can prioritize eligible reads and draft a structured report from standardized evidence and retrieved policy text. The application determines mandatory evidence, validates model output and falls back to deterministic choices on invalid proposals. Neither policy text nor model output can grant approval or supply SQL.
 
-## Pipeline and evaluation
+## Data pipeline
 
-CSV requires id, ts, amount and status (success, failed, refunded or chargeback) for one merchant and currency. Use ISO timestamps, naive times assume UTC. Keep uploads under three million characters. Missing required fields, invalid timestamps, nonpositive or excessive amounts and invalid statuses are dropped and counted. First valid id wins. CSV provenance is user supplied. Generated synthetic.csv contains seeded synthetic transactions and labels. Never mix these with production data.
+```mermaid
+flowchart LR
+    Raw[Transactions] --> Clean[Validate and deduplicate]
+    Clean --> Daily[UTC daily aggregates]
+    Daily --> Past[Shifted historical baselines]
+    Past --> Scores[Five directional scores]
+    Scores --> Case[Investigation snapshot]
+    Scores --> Eval[Offline detector comparison]
+    Labels[Synthetic labels] -.->|Scoring only| Eval
+```
 
-Pandas aggregates refund share, count, mean successful ticket, failure/chargeback share and weekday count. Decline takes the stronger drop in average ticket or weekday-adjusted total successful sales. Counts use an Anscombe square-root transform and the median of up to 12 previous matching weekdays. Positive residuals indicate spikes and negative residuals indicate seasonal shortfalls. Dispersion uses the interquartile range of 56 prior residuals, shrunk toward unit Poisson noise. Revenue uses matching weekdays. Ticket size and rate baselines use 84 previous observations. Refund and failure scores use signed binomial deviance adjusted for excess variability. No labels enter features. NumPy seed 42 generated 29,398 transactions over 400 days. Training ends June 8, 2024. The next 240 days include 100 injected anomalies across five categories. All methods use the same features, chronological split and 97th percentile training score threshold. CUSUM uses one-sided drift 0.75. LOF uses novelty mode. AP is average precision, a stepwise PR-area summary. Batch scoring times exclude training and preprocessing.
+1. **Validate inputs.** Provide one merchant and currency per CSV. Required columns are `id`, `ts`, `amount` and `status`. Status must be `success`, `failed`, `refunded` or `chargeback`. Naive timestamps use UTC. The pipeline counts missing fields, invalid timestamps and amounts, unsupported statuses and duplicate IDs. The first valid row per ID wins.
+2. **Build historical baselines.** Pandas aggregates observed UTC days. Every baseline shifts observations before rolling. Missing days are skipped. A score requires at least 28 previous observations and four previous matching weekdays. Labels stay outside the feature matrix.
+3. **Separate spikes from seasonal dips.** An Anscombe square-root transform stabilizes count variance. The current count is compared with the median of up to 12 prior matching weekdays. The interquartile range of 56 past residuals estimates dispersion, with shrinkage toward unit Poisson noise. Positive deviations indicate spikes and negative deviations indicate shortfalls.
+4. **Measure other signals.** Refund and failure shares use signed binomial deviance adjusted for excess variability. Rate and average ticket baselines use up to 84 prior days. Revenue decline uses the stronger drop in average ticket size or weekday-adjusted successful sales.
+5. **Create a case.** The API snapshots the latest observed day. Severity is low below 2.5, medium from 2.5 and high from 4. Scheduled PostgreSQL scans enqueue scores of 2.5 or higher. Manual submissions also support normal cases.
 
-| Method | Precision | Recall | F1 | AP | False positive rate | ms/day |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Z-score | 1.000 | .730 | .844 | .980 | .000 | .000023 |
-| CUSUM | .415 | .880 | .564 | .445 | .886 | .000121 |
-| Isolation Forest | .971 | .340 | .504 | .903 | .007 | .03172 |
-| LOF | .978 | .880 | .926 | .972 | .014 | .00595 |
+## Benchmarks
 
-The investigation comparison uses the same 240 daily snapshots. Rules use a threshold above 3 and the graph uses 2.5 or higher. Differences cannot be attributed to orchestration alone. Completion means a valid report at the expected stopping point, excluding human wait. Tool selection measures exact agreement of optional reads with the injected label. Grounding checks agreement with the deterministic reference report, including score, policy and recommendation. Unsupported is the fraction of valid reports failing that check. This is a consistency check shared with the graph verifier, not independent factual validation.
+Each seed generates 400 synthetic days. Seed 42 produced 29,398 transactions and seed 2027 produced 29,043. Training ends June 8, 2024. Each chronological evaluation covers 240 subsequent days with **100 injected anomalies and 140 normal days**. Seed 42 informed calibration. Seed 2027 changes the random draws while keeping the same generator and injection schedule.
 
-| Approach | Completion | Selection | Accuracy | Grounding | Unsupported | Valid | P50 / P95 ms |
+### Investigation results
+
+![Correct tool selection before and after calibration. Seasonal matches rose from 25% to 75% and volume matches from 45% to 85%.](docs/tool-selection.svg)
+
+The graph matched the expected tools in **227 of 240 cases** on seed 42. The 95% target requires 228. The largest gains were seasonal dips and volume spikes. False alarms rose from one to three on the 140 normal days.
+
+| Scenario | Expected optional reads | [Original 42](https://github.com/Krishna0659/PULSE-/blob/86ae4794dd49e353b3bcfa3787111a68864c9ecf/investigation/graph.jsonl) | [Revised 42](investigation/graph.jsonl) | [Seed 2027](investigation/seed-2027-graph.jsonl) |
+| --- | --- | ---: | ---: | ---: |
+| Seasonal dip | Profile | 5/20 | 15/20 | 12/20 |
+| Volume spike | Profile | 9/20 | 17/20 | 18/20 |
+| Refund activity | Transactions | 14/20 | 19/20 | 20/20 |
+| Suspicious activity | Both | 14/20 | 19/20 | 20/20 |
+| Revenue decline | Transactions | 15/20 | 20/20 | 20/20 |
+| Normal traffic | Neither | 139/140 | 137/140 | 136/140 |
+| **Exact tool match** | | **81.67%** | **94.58%** | **94.17%** |
+
+On seed 42, the graph missed five seasonal dips, three volume spikes and one refund event. It classified one suspicious event as a decline. Two normal days triggered seasonal alerts and one triggered a suspicious activity alert.
+
+| Offline approach | Seed | Category accuracy | Completion | Valid reports | Grounded | Unsupported | P50 / P95 (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Rules | 100% | n/a | 92.92% | 95.42% | 4.58% | 100% | .009 / .012 |
-| Single Gemini prompt | unmeasured | — | — | — | — | — | — |
-| Offline graph | 100% | 94.58% | 94.58% | 100% | 0% | 100% | 14.11 / 16.69 |
+| [Rules](investigation/rules.jsonl) | 42 | 92.92% | 100% | 100% | 95.42% | 4.58% | 0.009 / 0.012 |
+| [Graph](investigation/graph.jsonl) | 42 | 94.58% | 100% | 100% | 100% | 0% | 14.11 / 16.69 |
+| [Rules](investigation/seed-2027-rules.jsonl) | 2027 | 94.17% | 100% | 100% | 96.67% | 3.33% | 0.009 / 0.011 |
+| [Graph](investigation/seed-2027-graph.jsonl) | 2027 | 94.17% | 100% | 100% | 100% | 0% | 15.88 / 26.61 |
 
-### Tool selection regression analysis
+**How to interpret the numbers**
 
-On the original seed, the offline graph selected the expected optional tools in **227 of 240 cases (94.58%)**, up from 196 (81.67%). The 95% goal requires 228. The graph uses the same eligibility rules and 2.5 cutoff. Improvements come from the evidence used to classify incidents. The earlier benchmark informed development, so we also ran the frozen scoring logic on a second seed.
+- Tool selection compares the exact set of optional reads recorded in the audit trail with the set expected for the injected label. Two categories can require identical tools. Category accuracy is scored separately.
+- Completion means a valid report at the expected stopping point, including a pause for review. Latency excludes human wait time. All 480 graph cases respected the approval boundary, with zero unauthorized ticket attempts or writes. Separate tests cover approval, rejection and replay.
+- Grounding checks agreement with the deterministic reference used by the verifier. Unsupported reports are valid reports that fail this check. This measures internal consistency and cannot establish independent factual accuracy.
+- Rules trigger above 3. The graph triggers at 2.5 or higher. This difference limits conclusions about orchestration alone. Both offline approaches used zero model tokens and incurred zero model API cost.
+- **Live Gemini and the single-prompt baseline remain unmeasured.** With authorized credentials, `python -m investigation.evaluate --live` runs the paid comparison and saves separate `live-` files. Set `USD_PER_MILLION` for blended cost estimates. Failed requests may lack token counts.
 
-| Expected tool set by scenario | [Original seed 42](https://github.com/Krishna0659/PULSE-/blob/86ae4794dd49e353b3bcfa3787111a68864c9ecf/investigation/results.json) | Revised 42 | [Fresh 2027](investigation/seed-2027-results.json) |
-| --- | ---: | ---: | ---: |
-| Seasonal dip → profile | 5/20 | 15/20 | 12/20 |
-| Volume spike → profile | 9/20 | 17/20 | 18/20 |
-| Refund → transactions | 14/20 | 19/20 | 20/20 |
-| Decline → transactions | 15/20 | 20/20 | 20/20 |
-| Suspicious → both | 14/20 | 19/20 | 20/20 |
-| Normal → neither | 139/140 | 137/140 | 136/140 |
+### Anomaly detection results
 
-Seed 42 had five missed dips, three missed spikes, one missed refund, one suspicious case classified as decline and three false alarms (previously one). CUSUM showed a separate regression with an 88.57% false-positive rate at the benchmark threshold. Avoid using it for automatic escalation without recalibration. The graph uses directional scores directly.
+![F1 for four detectors on both seeds. Local Outlier Factor leads at 0.926 and 0.916.](docs/detector-f1.svg)
 
-Run `python -m investigation.evaluate --seed 2027` to reproduce the [second case log](investigation/seed-2027-graph.jsonl). Tool selection reached 226/240 (94.17%). This seed changes draws but retains the same synthetic generator and injection schedule. Neither run establishes performance on real traffic.
+**Local Outlier Factor had the highest F1 on both seeds.** Z-score produced no false positives in either holdout. CUSUM flagged 88.57% and 98.57% of normal days at this threshold, making it unsuitable for automated escalation without recalibration.
 
-All cases respected the expected approval boundary with zero ticket attempts or writes before approval. Separate tests exercise approval, replay, injection and recovery. Both offline modes consumed zero model tokens and incurred zero model API cost. See [graph cases](investigation/graph.jsonl) and [rule cases](investigation/rules.jsonl). To run the paid comparison with authorized credentials use `python -m investigation.evaluate --live`. This writes separate live-prefixed files. Set USD_PER_MILLION to a blended token rate for approximate cost. Failed requests may lack usage data.
+| Detector | Seed | Precision | Recall | F1 | AP | False positive rate | ms/day |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Local Outlier Factor | 42 | 0.978 | 0.880 | **0.926** | 0.972 | 1.43% | 0.00595 |
+| Local Outlier Factor | 2027 | 0.967 | 0.870 | **0.916** | 0.979 | 2.14% | 0.00832 |
+| Z-score | 42 | 1.000 | 0.730 | 0.844 | 0.980 | 0.00% | 0.000023 |
+| Z-score | 2027 | 1.000 | 0.820 | 0.901 | 0.988 | 0.00% | 0.000032 |
+| CUSUM | 42 | 0.415 | 0.880 | 0.564 | 0.445 | 88.57% | 0.000121 |
+| CUSUM | 2027 | 0.418 | 0.990 | 0.588 | 0.439 | 98.57% | 0.000128 |
+| Isolation Forest | 42 | 0.971 | 0.340 | 0.504 | 0.903 | 0.71% | 0.03172 |
+| Isolation Forest | 2027 | 0.933 | 0.280 | 0.431 | 0.890 | 1.43% | 0.06133 |
 
-## Security, operations and limits
+All four detectors use identical directional features, dates and a cutoff at the 97th percentile of each detector's training scores. CUSUM uses one-sided drift of 0.75. Local Outlier Factor runs in novelty mode. AP denotes average precision, a stepwise summary of the precision–recall curve. Batch scoring time per day excludes training and preprocessing.
 
-* One service process and SQLite volume per merchant. Keep the volume private and encrypted at rest. Use distinct random secrets of at least 32 characters from a secret manager. Rotate by restarting. Never put them in React. The API limits each key to 60 requests per minute. Use TLS, ingress body limits, identity-based reviewer authentication and network controls before external exposure.
-* LangGraph caps execution at 24 steps per invocation. Four provider calls, 4,500 serialized characters per request, 512 output tokens and a 6,000 reported-token cutoff constrain use. The cutoff is checked after responses. HTTP timeout is ten seconds per operation. Failed jobs back off exponentially and stop after three attempts. Startup recovers running jobs. The single worker serializes access during execution and can delay reads.
-* OpenTelemetry spans carry node and run id. Configure a tracer provider and exporter in the host for remote collection. SQLite events include tool durations in ms, retries, decisions, token usage, estimated cost when configured, and outcome. Protect checkpoints and audit records. They contain business aggregates. Avoid automatic request-body or full graph tracing.
-* CI tests and benchmarks the new service and builds its container. No production deployment is implied. Live Gemini, real merchant PostgreSQL import, remote tracing and legacy UI integration require separate environment validation. The dashboard is unchanged. Legacy signup, phone OTP and SMTP settings disagree across the source tree. Review [audit findings](AUDIT.md) before deploying the legacy stack.
+The offline comparison scores binary anomaly detection. The investigation graph uses the strongest directional score to choose a category and tools. The benchmark winner does not automatically replace the dashboard detector or graph logic.
 
-## Original merchant dashboard
+[Seed 42 metrics](investigation/results.json) · [Seed 2027 metrics](investigation/seed-2027-results.json) · [Evaluation code](investigation/evaluate.py)
 
-**AI-powered Merchant Health Monitoring Platform**
+## Investigation API
 
-Pulse watches the *shape* of trading behaviour — velocity, ticket size, repeat-customer rate, refund rate — rather than just daily totals. It flags a turn weeks before it shows on a standard dashboard, distinguishing a real breakout from a fraud ring when both look like revenue growth. 
+Send `Authorization: Bearer <key>` with each request. The operator submits cases and retries failed jobs. The reviewer records a decision. Either can inspect incidents for the configured merchant.
 
-It recommends, never moves money: every alert requires a human decision.
+| Method and path | Access | Behavior |
+| --- | --- | --- |
+| `POST /incidents` | Operator | Accept merchant UUID, source, optional CSV text and delay. Return HTTP 202, incident ID and quality counts. |
+| `GET /incidents` | Either | List the most recent 100 cases with source, date, severity and status. |
+| `GET /incidents/{id}` | Either | Retrieve evidence, recommendation, decision and ordered audit events. |
+| `POST /incidents/{id}/decision` | Reviewer | Accept one strict boolean `approve` while waiting. Repeated or out-of-state decisions return 409. |
+| `POST /incidents/{id}/retry` | Operator | Requeue a failed run from its saved checkpoint. |
 
----
+| Source | Contract |
+| --- | --- |
+| `synthetic` | Generate a fixed 161-day demonstration locally. This is separate from the 400-day benchmark. |
+| `csv` | Supply CSV text in `csv` up to 3,000,000 characters. The uploader is responsible for provenance. |
+| `pulse` | Read the configured merchant's prior 90 UTC days, excluding today. Reject more than 100,000 transactions. |
 
-## 🎯 What it Serves
+## Operations
 
-Independent merchants who self-onboard to monitor their own business health. They are non-technical operators — shopkeepers, SME founders, D2C sellers — who upload or stream transaction data and rely on Pulse to tell them when something is wrong, why, and what to do.
+### Configuration
 
-### Key Principles
-- **Verdict over data**: Every output is a decision aid, not a raw metric.
-- **Explainability is the product**: The *why* is as important as the *what*.
-- **Recommend, never act**: Pulse proposes; humans decide.
-- **Early, not reactive**: Signal weeks before a dashboard would show it.
-- **Trust through transparency**: Every score has an audit trail a user can open and follow.
+| Environment variable | Purpose |
+| --- | --- |
+| `MERCHANT_ID` | Required merchant UUID. Use a separate service instance and SQLite volume per merchant. |
+| `OPERATOR_KEY`, `REVIEWER_KEY` | Required distinct secrets of at least 32 characters each. Inject them at runtime and keep them out of the frontend. |
+| `DB_PATH` | Defaults to `pulse.sqlite` locally. [Investigation Compose](compose.investigation.yml) uses `/state/pulse.sqlite` on a named volume. |
+| `PULSE_READ_DSN` | Dedicated read-only PostgreSQL role with SELECT on `merchants` and `transactions`. Use a hostname reachable from the service. |
+| `PULSE_POLL_SECONDS` | Defaults to 0, which disables polling. Set 300 for five-minute scans of the latest observed closed day. Minimum enabled interval is 60 seconds. |
+| `GEMINI_API_KEY`, `USD_PER_MILLION` | Optional Gemini access and estimated blended price per million reported tokens. |
 
----
+### Reliability and security
 
-## 🏗️ Architecture
+- **Scheduling and deduplication.** A request can specify `delay` from 0 to 86,400 seconds. The first snapshot for a merchant, source and UTC day wins. The worker retries failed jobs with exponential backoff for up to three attempts. Startup requeues interrupted jobs.
+- **Action controls.** A reviewer decision resumes the checkpoint. The ticket adapter independently checks the stored approval and inserts one unique record per run. Retrieved text cannot authorize a write.
+- **Resource limits.** The API allows 60 requests per minute per key. PostgreSQL reads bind the merchant UUID, run in a read-only transaction and use a five-second statement timeout. LangGraph limits each invocation to 24 steps.
+- **Model budgets.** The agent limits calls to four, request bodies to 4,500 serialized characters and output to 512 tokens per call. The 6,000-token cutoff is checked after responses. HTTP operations have a ten-second timeout.
+- **Observability.** OpenTelemetry spans identify the run and node. SQLite events record tool durations, retries, approval decisions, outcomes, token use and estimated cost when configured. Configure a tracer provider and exporter for remote collection. Protect checkpoints and audit history because they contain business aggregates.
 
-Pulse is built on a robust, asynchronous microservice architecture using React, Python FastAPI, PostgreSQL, and Redis.
+### Verification and deployment boundaries
 
-```mermaid
-graph TD
-    Client([Client Browser]) --> |HTTP / React| FE[Frontend Application]
-    FE --> |REST API| GW[API Gateway Service]
-    
-    GW --> Auth[Auth Service]
-    GW --> Ingest[Ingestion Service]
-    GW --> Feature[Feature Service]
-    GW --> Anomaly[Anomaly Service]
-    GW --> Explain[Explain Service]
-    
-    Ingest --> DB[(PostgreSQL)]
-    Auth --> DB
-    Feature --> DB
-    Anomaly --> DB
-    Explain --> DB
-    
-    Auth -.-> |Sessions| Cache[(Redis Cache)]
+[GitHub Actions](.github/workflows/investigation.yml) installs pinned dependencies, runs the [test suite](investigation/test_workflow.py), regenerates the seed 42 benchmark, checks safety and accuracy regressions, builds the [Docker image](investigation/Dockerfile), exercises an authenticated endpoint and uploads results. CI enforces a 94% selection floor and scenario-specific minimum counts. The engineering target remains 95%.
+
+The service uses a single serialized worker and SQLite. Slow provider calls can delay reads. Before external exposure, add TLS, ingress body limits, identity-based reviewer access, protected storage and network controls. Live PostgreSQL ingestion, remote trace export and cloud deployment remain unverified.
+
+<details>
+<summary>Run the original merchant dashboard separately</summary>
+
+The [dashboard stack](docker-compose.yml) exposes the React UI on port 3000 and the gateway on port 8000. Configure the database, JWT secret, Redis and authentication provider in `backend/.env`. Gemini explanations are optional.
+
+```sh
+cp backend/.env.example backend/.env
+# Set local configuration and secrets before starting services.
+docker compose --env-file backend/.env up --build -d
+docker compose --env-file backend/.env down
 ```
 
----
+Windows users can also inspect [start_all.bat](start_all.bat) and [start_all.ps1](start_all.ps1). The existing auth code expects phone OTP while parts of the signup flow, migrations and root Compose configuration refer to email or SMTP. Reconcile these settings before relying on signup. The independent investigation API does not use this authentication flow.
 
-## 🧭 How it Works
+</details>
 
-Pulse abstracts away complex machine learning models into simple, actionable insights. Here is the lifecycle of a merchant's data inside Pulse:
-
-```mermaid
-sequenceDiagram
-    participant M as Merchant
-    participant P as Pulse Platform
-    participant ML as Anomaly Engine
-    participant AI as Gemini LLM
-    
-    M->>P: 1. Sign up & Verify (OTP 2FA)
-    M->>P: 2. Upload CSV / Start Live Simulation
-    P->>P: 3. Compute Statistical Features
-    P->>ML: 4. Analyze Data (IsolationForest, Z-Scores)
-    ML-->>P: 5. Classify (Healthy, Viral, Fraud, Distress, Seasonal)
-    P->>AI: 6. Generate Plain-English Explanation
-    AI-->>P: 7. Verdict & Recommended Action
-    P-->>M: 8. Dashboard Alert & Audit Trail
-```
-
----
-
-## 🚀 Getting Started
-
-You can run Pulse either using **Docker Compose** (recommended for Linux/Mac) or natively using the included startup scripts (recommended for Windows).
-
-### Important: Required Services
-Before starting, you must configure two external services in `backend/.env`:
-1. **Redis**: Pulse uses Redis for rate limiting and JWT token validation. If you cannot run Redis locally via Docker, create a free database at [Upstash](https://upstash.com/) and paste the `rediss://...` URL into your `.env` file as `REDIS_URL`.
-2. **Twilio Verify**: Pulse uses Twilio Verify for phone number OTPs. Create a free Twilio account, configure a Verify Service, and paste your `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_VERIFY_SERVICE_SID` in `.env`. *(If you leave these blank, the backend will print fallback OTPs into the server console for local testing).*
-
----
-
-### Option A: Windows Native Startup (Recommended for Windows)
-
-If you have Python and Node.js installed on Windows, you can start everything with a single click.
-
-1. **Clone the repository:**
-   ```cmd
-   git clone https://github.com/Krishna0659/PULSE-.git
-   cd PULSE-
-   ```
-2. **Set up environment variables:**
-   Copy `backend/.env.example` to `backend/.env` and fill in your Gemini API Key, Twilio Verify credentials, and Redis URL.
-3. **Run the startup script:**
-   Double-click `start_all.bat` in the root folder, or run it from the command prompt:
-   ```cmd
-   .\start_all.bat
-   ```
-   *This script will attempt to start a local Redis Docker container. If Docker is not running, ensure you configured Upstash in your `.env`!*
-
----
-
-### Option B: Docker Compose (Recommended for Mac/Linux)
-
-The easiest way to run the entire Pulse stack in isolated containers.
-
-### Prerequisites
-- [Docker](https://docs.docker.com/get-docker/) & Docker Compose installed
-- Make sure ports `3000` (Frontend), `8000-8005` (Backend services), `5432` (PostgreSQL), and `6379` (Redis) are available on your host machine.
-
-### Quick Start
-
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/Krishna0659/PULSE-.git
-   cd PULSE-
-   ```
-
-2. **Set up environment variables:**
-   Copy the example environment files for the backend.
-   ```bash
-   cd backend
-   cp .env.example .env
-   ```
-   > **Note:** Make sure to open the `.env` file and add your `GEMINI_API_KEY` to enable the Explain Service!
-
-3. **Start the stack using Docker Compose:**
-   Navigate back to the project root and spin up the containers:
-   ```bash
-   cd ..
-   docker compose --env-file backend/.env up --build -d
-   ```
-   *This process might take a few minutes the first time as it builds the Docker images.*
-
-4. **Access the application:**
-   - **Frontend UI:** [http://localhost:3000](http://localhost:3000)
-   - **API Gateway:** [http://localhost:8000](http://localhost:8000)
-
-5. **Stop the stack:**
-   When you're finished, you can gracefully stop the containers:
-   ```bash
-   docker-compose down
-   ```
-
----
-
-## 📂 Repository Structure
-
-- `/frontend` - React, Tailwind CSS, Framer Motion, Recharts
-- `/backend` - Python FastAPI Microservices
-  - `/auth-svc` - Authentication, Phone OTP, Session Management
-  - `/ingestion-svc` - CSV Parsing & Transaction Simulation
-  - `/feature-svc` - Feature engineering & metric computation
-  - `/anomaly-svc` - ML Classification (IsolationForest, CUSUM)
-  - `/explain-svc` - LLM-powered explanations (Google Gemini)
-  - `/gateway-svc` - Unified API Gateway routing requests
-- `docker-compose.yml` - Container orchestration for local development
+[Engineering audit](AUDIT.md) · [Database migrations](backend/db/migrations/) · [Backend guide](backend/README.md)

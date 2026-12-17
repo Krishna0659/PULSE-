@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" width="960" height="520" role="img">
+<title>Correct tool selection by scenario</title>
+<desc>Seed 42  /  20 cases per anomaly type and 140 normal days</desc>
+<rect width="960" height="520" rx="16" fill="#101e32"/>
+<g font-family="Arial, sans-serif">
+<text x="30" y="42" font-size="26" fill="#ffffff" font-weight="700" text-anchor="start">Correct tool selection by scenario</text>
+<text x="30" y="72" font-size="16" fill="#b7c7dc" font-weight="400" text-anchor="start">Seed 42  /  20 cases per anomaly type and 140 normal days</text>
+<rect x="667" y="26" width="18" height="12" rx="3" fill="#93aace"/>
+<text x="695" y="38" font-size="16" fill="#f2f7ff" font-weight="400" text-anchor="start">Before calibration</text>
+<rect x="667" y="55" width="18" height="12" rx="3" fill="#54dfc1"/>
+<text x="695" y="67" font-size="16" fill="#f2f7ff" font-weight="400" text-anchor="start">After calibration</text>
+<rect x="218" y="119" width="1" height="376" rx="3" fill="#35455c"/>
+<text x="218" y="110" font-size="14" fill="#b7c7dc" font-weight="400" text-anchor="middle">0%</text>
+<rect x="369" y="119" width="1" height="376" rx="3" fill="#35455c"/>
+<text x="369" y="110" font-size="14" fill="#b7c7dc" font-weight="400" text-anchor="middle">25%</text>
+<rect x="520" y="119" width="1" height="376" rx="3" fill="#35455c"/>
+<text x="520" y="110" font-size="14" fill="#b7c7dc" font-weight="400" text-anchor="middle">50%</text>
+<rect x="671" y="119" width="1" height="376" rx="3" fill="#35455c"/>
+<text x="671" y="110" font-size="14" fill="#b7c7dc" font-weight="400" text-anchor="middle">75%</text>
+<rect x="822" y="119" width="1" height="376" rx="3" fill="#35455c"/>
+<text x="822" y="110" font-size="14" fill="#b7c7dc" font-weight="400" text-anchor="middle">100%</text>
+<text x="30" y="152" font-size="17" fill="#f2f7ff" font-weight="600" text-anchor="start">Seasonal dip</text>
+<rect x="218" y="131" width="151" height="12" rx="3" fill="#93aace"/>
+<text x="923" y="143" font-size="16" fill="#93aace" font-weight="600" text-anchor="end">25%</text>
+<rect x="218" y="150" width="453" height="12" rx="3" fill="#54dfc1"/>
+<text x="923" y="162" font-size="16" fill="#54dfc1" font-weight="600" text-anchor="end">75%</text>
+<text x="30" y="214" font-size="17" fill="#f2f7ff" font-weight="600" text-anchor="start">Volume spike</text>
+<rect x="218" y="193" width="271.8" height="12" rx="3" fill="#93aace"/>
+<text x="923" y="205" font-size="16" fill="#93aace" font-weight="600" text-anchor="end">45%</text>
+<rect x="218" y="212" width="513.4" height="12" rx="3" fill="#54dfc1"/>
+<text x="923" y="224" font-size="16" fill="#54dfc1" font-weight="600" text-anchor="end">85%</text>
+<text x="30" y="276" font-size="17" fill="#f2f7ff" font-weight="600" text-anchor="start">Refund activity</text>
+<rect x="218" y="255" width="422.79999999999995" height="12" rx="3" fill="#93aace"/>
+<text x="923" y="267" font-size="16" fill="#93aace" font-weight="600" text-anchor="end">70%</text>
+<rect x="218" y="274" width="573.8" height="12" rx="3" fill="#54dfc1"/>
+<text x="923" y="286" font-size="16" fill="#54dfc1" font-weight="600" text-anchor="end">95%</text>
+<text x="30" y="338" font-size="17" fill="#f2f7ff" font-weight="600" text-anchor="start">Suspicious activity</text>
+<rect x="218" y="317" width="422.79999999999995" height="12" rx="3" fill="#93aace"/>
+<text x="923" y="329" font-size="16" fill="#93aace" font-weight="600" text-anchor="end">70%</text>
+<rect x="218" y="336" width="573.8" height="12" rx="3" fill="#54dfc1"/>
+<text x="923" y="348" font-size="16" fill="#54dfc1" font-weight="600" text-anchor="end">95%</text>
+<text x="30" y="400" font-size="17" fill="#f2f7ff" font-weight="600" text-anchor="start">Revenue decline</text>
+<rect x="218" y="379" width="453" height="12" rx="3" fill="#93aace"/>
+<text x="923" y="391" font-size="16" fill="#93aace" font-weight="600" text-anchor="end">75%</text>
+<rect x="218" y="398" width="604" height="12" rx="3" fill="#54dfc1"/>
+<text x="923" y="410" font-size="16" fill="#54dfc1" font-weight="600" text-anchor="end">100%</text>
+<text x="30" y="462" font-size="17" fill="#f2f7ff" font-weight="600" text-anchor="start">Normal traffic</text>
+<rect x="218" y="441" width="599.6857142857143" height="12" rx="3" fill="#93aace"/>
+<text x="923" y="453" font-size="16" fill="#93aace" font-weight="600" text-anchor="end">99.3%</text>
+<rect x="218" y="460" width="591.0571428571428" height="12" rx="3" fill="#54dfc1"/>
+<text x="923" y="472" font-size="16" fill="#54dfc1" font-weight="600" text-anchor="end">97.9%</text>
+</g>
+</svg>
