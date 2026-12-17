@@ -91,23 +91,57 @@ def features(f):
         )
     )
     d.decline = d.decline.fillna(0)
-    # Separate recurring weekday effects from overall count growth.
-    d["seasonal"] = d.volume
-    h = d.shift().rolling(56, min_periods=28)
-    mean, std = h.mean(), h.std()
-    for field in ["seasonal", "revenue"]:
-        w = d[field].groupby(d.index.day_of_week)
-        for dest, method in [(mean, "mean"), (std, "std")]:
-            dest[field] = w.transform(
-                lambda x, method=method: getattr(
-                    x.shift().rolling(8, min_periods=4), method
-                )()
-            )
-    z = (d - mean) / std.clip(
-        lower=pd.Series([0.01, 1, 1, 0.01, 3, 1], index=FIELDS + ["revenue"]), axis=1
+    # Compare like weekdays. A prior spike must not inflate the variance
+    # enough to hide the following week's shortfall (or vice versa).
+    weekday = d.index.day_of_week
+
+    def historical(series, q):
+        return series.groupby(weekday).transform(
+            lambda x: x.shift().rolling(12, min_periods=4).quantile(q)
+        )
+
+    count = d.volume
+    # Anscombe transform stabilizes Poisson variance across busy and quiet days.
+    traffic = 2 * np.sqrt(count + 3 / 8)
+    residual = traffic - historical(traffic, 0.5)
+    # Pool prior weekday-adjusted residuals to avoid estimating dispersion
+    # from just a handful of matching weekdays.
+    prior = residual.shift().rolling(56, min_periods=14)
+    scale = (
+        ((prior.quantile(0.75) - prior.quantile(0.25)) / 1.349).fillna(1).clip(lower=1)
     )
-    z[["decline", "seasonal"]] *= -1
-    z["decline"] = np.maximum(z.decline, -z.revenue)
+    # Shrink the short-window estimate toward unit Poisson dispersion.
+    scale = (1 + scale) / 2
+    z = pd.DataFrame(index=d.index)
+    z["volume"] = residual / scale
+    z["seasonal"] = -z.volume
+
+    # Robust rolling location and scale protect against repeated incidents.
+    for field in ["refund", "suspicious", "decline"]:
+        history = d[field].shift().rolling(84, min_periods=28)
+        baseline = history.median()
+        sigma = (history.quantile(0.75) - history.quantile(0.25)) / 1.349
+        if field == "decline":
+            z[field] = (baseline - d[field]) / sigma.clip(lower=1)
+        else:
+            # Binomial sampling variability depends on today's denominator.
+            p = baseline.clip(0.005, 0.995)
+            noise = np.sqrt(p * (1 - p) / count)
+            # Signed binomial deviance reduces false alarms on low-count days.
+            observed = d[field].clip(1e-12, 1 - 1e-12)
+            divergence = observed * np.log(observed / p) + (1 - observed) * np.log(
+                (1 - observed) / (1 - p)
+            )
+            deviance = np.sign(observed - p) * np.sqrt(
+                2 * count * divergence.clip(lower=0)
+            )
+            z[field] = deviance * noise / np.maximum(sigma, noise)
+
+    revenue = historical(d.revenue, 0.5)
+    revenue_scale = (historical(d.revenue, 0.75) - historical(d.revenue, 0.25)) / 1.349
+    z["decline"] = np.maximum(
+        z.decline, (revenue - d.revenue) / revenue_scale.clip(lower=1)
+    )
     return z[FIELDS].dropna()
 
 

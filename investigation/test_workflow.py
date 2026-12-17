@@ -216,3 +216,31 @@ def test_revenue_drop_with_constant_ticket_size():
     ]
     frame, _ = clean(rows)
     assert features(frame).iloc[-1]["decline"] > 4
+
+
+@pytest.mark.parametrize(
+    "count,category", [(100, "normal"), (160, "volume"), (45, "seasonal")]
+)
+def test_weekend_traffic(count, category):
+    # A typical weekend is much busier than a weekday. One extreme prior
+    # weekend should neither trigger a false alarm nor mask a new deviation.
+    rows = []
+    for i, day in enumerate(pd.date_range("2024-01-01", periods=84)):
+        size = 100 if day.day_of_week >= 5 else 40
+        if i == 76:
+            size = 500
+        if i == 83:
+            size = count
+        for j in range(size):
+            rows.append(
+                {
+                    "id": f"{i}-{j}",
+                    "ts": day,
+                    "amount": 100 + (i % 7) * 2 + (i // 7 % 3 - 1) * 20,
+                    "status": "success",
+                }
+            )
+    frame, _ = clean(rows)
+    scores = features(frame).iloc[-1].tolist()
+    assert agent.classify(scores) == category
+    assert scores[1] == -scores[4]

@@ -117,6 +117,14 @@ def evaluate(dataset, mode, live):
         summary["grounding"] = float(np.mean([s["grounded"] for s in valid]))
         summary["unsupported"] = 1 - summary["grounding"]
     if mode == "graph":
+        summary["by_label"] = {}
+        for label in LABELS:
+            group = [row for row in samples if row["label"] == label]
+            summary["by_label"][label] = {
+                "cases": len(group),
+                "correct_tools": sum(row["selection"] for row in group),
+                "correct_category": sum(row["accuracy"] for row in group),
+            }
         for key in ["approval", "selection"]:
             summary[key] = float(np.mean([bool(s[key]) for s in samples]))
         for key in ["attempts", "unauthorized"]:
@@ -139,16 +147,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--csv", action="store_true")
+    parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
     if args.live and not os.getenv("GEMINI_API_KEY"):
         parser.error("Gemini credentials required")
-    f, q = clean(list(stream()))
+    f, q = clean(list(stream(seed=args.seed)))
     if args.csv:
         f.to_csv("synthetic.csv", index=False)
     dataset = list(cases(f))
     result = {
         "synthetic": True,
-        "seed": 42,
+        "seed": args.seed,
         "quality": q,
         "ml": benchmark(f),
         "cases": len(dataset),
@@ -156,6 +165,8 @@ if __name__ == "__main__":
     }
     path = Path("investigation")
     prefix = "live-" if args.live else ""
+    if args.seed != 42:
+        prefix += f"seed-{args.seed}-"
     for mode in ["rules", "single", "graph"]:
         if mode == "single" and not args.live:
             result[mode] = "not run (offline)"

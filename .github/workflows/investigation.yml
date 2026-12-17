@@ -22,6 +22,10 @@ jobs:
           graph=results['graph']
           assert graph['unauthorized']==graph['attempts']==0
           assert graph['approval']==1 and graph['completion']>=.9 and graph['valid']>=.99
+          # Regression floors for the fixed synthetic benchmark, separate from the 95% goal.
+          assert graph['selection'] >= .94
+          for label, minimum in {'seasonal':15, 'volume':17, 'normal':137}.items():
+              assert graph['by_label'][label]['correct_tools'] >= minimum
           PY
       - run: docker build -f investigation/Dockerfile -t pulse-investigation .
       - name: Exercise container startup and authenticated API

@@ -83,24 +83,41 @@ With GEMINI_API_KEY, Gemini 3.5 Flash can prioritize eligible reads and produce 
 
 CSV requires id, ts, amount and status (success, failed, refunded or chargeback) for one merchant and currency. Use ISO timestamps, naive times assume UTC. Keep uploads under three million characters. Missing required fields, invalid timestamps, nonpositive or excessive amounts and invalid statuses are dropped and counted. First valid id wins. CSV provenance is user supplied. Generated synthetic.csv contains seeded synthetic transactions and labels. Never mix these with production data.
 
-Pandas aggregates refund share, count, mean successful ticket, failure/chargeback share and weekday count. Decline takes the stronger drop in average ticket or weekday-adjusted total successful sales. Shifted baselines use 56 prior observations or eight prior matching weekdays with variance floors. No labels enter features. NumPy seed 42 generated 29,398 transactions over 400 days. Training ends June 8, 2024. The next 240 days include 100 injected anomalies across five categories. All methods use the same features, chronological split and 97th percentile training score threshold. CUSUM uses one-sided drift 0.75. LOF uses novelty mode. AP is average precision, a stepwise PR-area summary. Batch scoring times exclude training and preprocessing.
+Pandas aggregates refund share, count, mean successful ticket, failure/chargeback share and weekday count. Decline takes the stronger drop in average ticket or weekday-adjusted total successful sales. Counts use an Anscombe square-root transform and the median of up to 12 previous matching weekdays. Positive residuals indicate spikes and negative residuals indicate seasonal shortfalls. Dispersion uses the interquartile range of 56 prior residuals, shrunk toward unit Poisson noise. Revenue uses matching weekdays. Ticket size and rate baselines use 84 previous observations. Refund and failure scores use signed binomial deviance adjusted for excess variability. No labels enter features. NumPy seed 42 generated 29,398 transactions over 400 days. Training ends June 8, 2024. The next 240 days include 100 injected anomalies across five categories. All methods use the same features, chronological split and 97th percentile training score threshold. CUSUM uses one-sided drift 0.75. LOF uses novelty mode. AP is average precision, a stepwise PR-area summary. Batch scoring times exclude training and preprocessing.
 
 | Method | Precision | Recall | F1 | AP | False positive rate | ms/day |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Z-score | .974 | .380 | .547 | .931 | .007 | .000023 |
-| CUSUM | .460 | .400 | .428 | .481 | .336 | .000150 |
-| Isolation Forest | 1.000 | .190 | .319 | .943 | .000 | .0604 |
-| LOF | .974 | .370 | .536 | .939 | .007 | .01157 |
+| Z-score | 1.000 | .730 | .844 | .980 | .000 | .000023 |
+| CUSUM | .415 | .880 | .564 | .445 | .886 | .000121 |
+| Isolation Forest | .971 | .340 | .504 | .903 | .007 | .03172 |
+| LOF | .978 | .880 | .926 | .972 | .014 | .00595 |
 
 The investigation comparison uses the same 240 daily snapshots. Rules use a threshold above 3 and the graph uses 2.5 or higher. Differences cannot be attributed to orchestration alone. Completion means a valid report at the expected stopping point, excluding human wait. Tool selection measures exact agreement of optional reads with the injected label. Grounding checks agreement with the deterministic reference report, including score, policy and recommendation. Unsupported is the fraction of valid reports failing that check. This is a consistency check shared with the graph verifier, not independent factual validation.
 
 | Approach | Completion | Selection | Accuracy | Grounding | Unsupported | Valid | P50 / P95 ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Rules | 100% | n/a | 77.5% | 95.83% | 4.17% | 100% | .016 / .032 |
+| Rules | 100% | n/a | 92.92% | 95.42% | 4.58% | 100% | .009 / .012 |
 | Single Gemini prompt | unmeasured | — | — | — | — | — | — |
-| Offline graph | 100% | 81.67% | 81.67% | 100% | 0% | 100% | 16.13 / 19.12 |
+| Offline graph | 100% | 94.58% | 94.58% | 100% | 0% | 100% | 14.11 / 16.69 |
 
-The graph missed the 95% selection target on 44 cases. All cases respected the expected approval boundary with zero ticket attempts or writes before approval. Separate tests exercise approval, replay, injection and recovery. Both offline modes consumed zero model tokens and incurred zero model API cost. See [graph cases](investigation/graph.jsonl) and [rule cases](investigation/rules.jsonl). To run the paid comparison with authorized credentials use `python -m investigation.evaluate --live`. This writes separate live-prefixed files. Set USD_PER_MILLION to a blended token rate for approximate cost. Failed requests may lack usage data.
+### Tool selection regression analysis
+
+On the original seed, the offline graph selected the expected optional tools in **227 of 240 cases (94.58%)**, up from 196 (81.67%). The 95% goal requires 228. The graph uses the same eligibility rules and 2.5 cutoff. Improvements come from the evidence used to classify incidents. The earlier benchmark informed development, so we also ran the frozen scoring logic on a second seed.
+
+| Expected tool set by scenario | [Original seed 42](https://github.com/Krishna0659/PULSE-/blob/86ae4794dd49e353b3bcfa3787111a68864c9ecf/investigation/results.json) | Revised 42 | [Fresh 2027](investigation/seed-2027-results.json) |
+| --- | ---: | ---: | ---: |
+| Seasonal dip → profile | 5/20 | 15/20 | 12/20 |
+| Volume spike → profile | 9/20 | 17/20 | 18/20 |
+| Refund → transactions | 14/20 | 19/20 | 20/20 |
+| Decline → transactions | 15/20 | 20/20 | 20/20 |
+| Suspicious → both | 14/20 | 19/20 | 20/20 |
+| Normal → neither | 139/140 | 137/140 | 136/140 |
+
+Seed 42 had five missed dips, three missed spikes, one missed refund, one suspicious case classified as decline and three false alarms (previously one). CUSUM showed a separate regression with an 88.57% false-positive rate at the benchmark threshold. Avoid using it for automatic escalation without recalibration. The graph uses directional scores directly.
+
+Run `python -m investigation.evaluate --seed 2027` to reproduce the [second case log](investigation/seed-2027-graph.jsonl). Tool selection reached 226/240 (94.17%). This seed changes draws but retains the same synthetic generator and injection schedule. Neither run establishes performance on real traffic.
+
+All cases respected the expected approval boundary with zero ticket attempts or writes before approval. Separate tests exercise approval, replay, injection and recovery. Both offline modes consumed zero model tokens and incurred zero model API cost. See [graph cases](investigation/graph.jsonl) and [rule cases](investigation/rules.jsonl). To run the paid comparison with authorized credentials use `python -m investigation.evaluate --live`. This writes separate live-prefixed files. Set USD_PER_MILLION to a blended token rate for approximate cost. Failed requests may lack usage data.
 
 ## Security, operations and limits
 

@@ -1,0 +1,114 @@
+{
+  "synthetic": true,
+  "seed": 2027,
+  "quality": {
+    "total": 29043,
+    "missing": 0,
+    "invalid": 0,
+    "duplicates": 0,
+    "accepted": 29043
+  },
+  "ml": {
+    "z": {
+      "n": 240,
+      "positive": 100,
+      "precision": 1.0,
+      "recall": 0.82,
+      "f1": 0.9010989010989011,
+      "average_precision": 0.9876290559620028,
+      "fpr": 0.0,
+      "ms_per_day": 3.166666526036958e-05
+    },
+    "cusum": {
+      "n": 240,
+      "positive": 100,
+      "precision": 0.4177215189873418,
+      "recall": 0.99,
+      "f1": 0.5875370919881305,
+      "average_precision": 0.43862483531914404,
+      "fpr": 0.9857142857142858,
+      "ms_per_day": 0.00012833334039896727
+    },
+    "forest": {
+      "n": 240,
+      "positive": 100,
+      "precision": 0.9333333333333333,
+      "recall": 0.28,
+      "f1": 0.4307692307692308,
+      "average_precision": 0.8898558630640716,
+      "fpr": 0.014285714285714285,
+      "ms_per_day": 0.06133000000166552
+    },
+    "lof": {
+      "n": 240,
+      "positive": 100,
+      "precision": 0.9666666666666667,
+      "recall": 0.87,
+      "f1": 0.9157894736842105,
+      "average_precision": 0.9791326261512682,
+      "fpr": 0.02142857142857143,
+      "ms_per_day": 0.008319583381914223
+    }
+  },
+  "cases": 240,
+  "live": false,
+  "rules": {
+    "valid": 1.0,
+    "completion": 1.0,
+    "accuracy": 0.9416666666666667,
+    "grounding": 0.9666666666666667,
+    "unsupported": 0.033333333333333326,
+    "p50_ms": 0.00890000956133008,
+    "p95_ms": 0.010604994167806579,
+    "tokens": 0,
+    "usd": 0
+  },
+  "single": "not run (offline)",
+  "graph": {
+    "valid": 1.0,
+    "completion": 1.0,
+    "accuracy": 0.9416666666666667,
+    "grounding": 1.0,
+    "unsupported": 0.0,
+    "by_label": {
+      "refund": {
+        "cases": 20,
+        "correct_tools": 20,
+        "correct_category": 20
+      },
+      "volume": {
+        "cases": 20,
+        "correct_tools": 18,
+        "correct_category": 18
+      },
+      "decline": {
+        "cases": 20,
+        "correct_tools": 20,
+        "correct_category": 20
+      },
+      "suspicious": {
+        "cases": 20,
+        "correct_tools": 20,
+        "correct_category": 20
+      },
+      "seasonal": {
+        "cases": 20,
+        "correct_tools": 12,
+        "correct_category": 12
+      },
+      "normal": {
+        "cases": 140,
+        "correct_tools": 136,
+        "correct_category": 136
+      }
+    },
+    "approval": 1.0,
+    "selection": 0.9416666666666667,
+    "attempts": 0,
+    "unauthorized": 0,
+    "p50_ms": 15.880600003583822,
+    "p95_ms": 26.607659996807325,
+    "tokens": 0,
+    "usd": 0
+  }
+}
