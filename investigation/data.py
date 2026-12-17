@@ -97,7 +97,9 @@ def features(f):
     w = d.volume.groupby(d.index.day_of_week)
     for dest, method in [(mean, "mean"), (std, "std")]:
         dest["seasonal"] = w.transform(
-            lambda x: getattr(x.shift().rolling(8, min_periods=4), method)()
+            lambda x, method=method: getattr(
+                x.shift().rolling(8, min_periods=4), method
+            )()
         )
     z = (d - mean) / std.clip(
         lower=pd.Series([0.01, 1, 1, 0.01, 3], index=FIELDS), axis=1
@@ -126,7 +128,7 @@ def benchmark(f):
         if model is not None:
             model.fit(train)
 
-        def score(x):
+        def score(x, model=model, name=name):
             if model is not None:
                 return -model.score_samples(x)
             if name == "z":

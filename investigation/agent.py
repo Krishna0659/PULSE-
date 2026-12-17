@@ -81,7 +81,7 @@ def classify(z):
 
 def required(e):
     if "detect" not in e:
-        return ["history", "detect"] if "history" not in e else ["detect"]
+        return ["history"] if "history" not in e else ["detect"]
     tools = ["statistics", "policy"]
     if e["detect"] in ("refund", "suspicious", "decline"):
         tools += ["transactions"]

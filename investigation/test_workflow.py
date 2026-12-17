@@ -191,3 +191,18 @@ def test_ticket_replay():
     store.db.execute("UPDATE jobs SET status='running'")
     assert store.ticket(run) == store.ticket(run)
     assert store.db.execute("SELECT count(*) FROM tickets").fetchone()[0] == 1
+
+
+def test_model_cannot_skip_history():
+    def provider(prompt, schema):
+        if schema == agent.Choice:
+            assert "history" in prompt["observations"]
+            return '{"tool":"detect"}', 10
+        return agent.expected(sample()).model_dump_json(), 10
+
+    store = Store(":memory:", provider)
+    run = store.enqueue(M, "csv", sample(), 0)
+    store.tick()
+    view = store.view(M, run)
+    assert view["status"] == "waiting"
+    assert sum(v for k, v, _ in view["audit"] if k == "tokens") == 30

@@ -24,6 +24,13 @@ jobs:
           assert graph['approval']==1 and graph['completion']>=.9 and graph['valid']>=.99
           PY
       - run: docker build -f investigation/Dockerfile -t pulse-investigation .
+      - name: Exercise container startup and authenticated API
+        run: |
+          export OPERATOR_KEY=$(openssl rand -hex 32)
+          export REVIEWER_KEY=$(openssl rand -hex 32)
+          export MERCHANT_ID=$(python -c 'import uuid;print(uuid.uuid4())')
+          docker run -d --name pulse-test -p 127.0.0.1:8010:8010 -e OPERATOR_KEY -e REVIEWER_KEY -e MERCHANT_ID pulse-investigation
+          curl -fsS --retry 10 --retry-delay 2 --retry-all-errors -H "Authorization: Bearer $OPERATOR_KEY" http://127.0.0.1:8010/incidents
       - uses: actions/upload-artifact@v4
         with:
           name: synthetic-evaluation
